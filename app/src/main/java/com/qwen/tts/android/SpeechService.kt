@@ -92,6 +92,11 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
         val settings = app.config.value
         val path = s.uri.trimEnd('/')
         if (s.headers["origin"] != null) return failure("仅支持本机客户端", Status.FORBIDDEN)
+        if (s.method == Method.GET && (path == "/health" || path == "/v1/health")) {
+            val state = app.studio.uiState.value
+            return json(JSONObject().put("status", "ok").put("loaded", state.loaded)
+                .put("busy", state.busy).put("idle_timeout_seconds", 60))
+        }
         fun model(id: String, entry: SpeechModel) = JSONObject().put("id", id).put("object", "model")
             .put("owned_by", "feiyu-local").put("created", 0)
             .put("voice_name", entry.role.name).put("role", entry.role.id)

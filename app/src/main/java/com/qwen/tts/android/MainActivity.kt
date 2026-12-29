@@ -226,6 +226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState = _uiState.asStateFlow()
 
     private var engine: QwenEngine? = null
+    private var idleRelease: Job? = null
     private var generatedAudio: FloatArray? = null
     private var playJob: Job? = null
     private var operationTickerJob: Job? = null
@@ -833,6 +834,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         resetSynthesis: Boolean = false,
         synthesisEstimate: GenerationTimeEstimate? = null,
     ) {
+        idleRelease?.cancel()
+        idleRelease = null
         operationTickerJob?.cancel()
         val start = SystemClock.elapsedRealtime()
         _uiState.update {
@@ -871,6 +874,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun stopBusyTicker() {
         operationTickerJob?.cancel()
         operationTickerJob = null
+        idleRelease?.cancel()
+        val current = engine ?: return
+        idleRelease = viewModelScope.launch {
+            delay(60_000L)
+            // Admission and detachment both run on Main; keep the gate closed during native cleanup.
+            if (engine !== current || _uiState.value.busy) return@launch
+            engine = null
+            _uiState.update {
+                it.copy(busy = true, loaded = false, activeBackendName = null,
+                    supportsCloning = null, speakerEmbeddingDim = 0, status = "正在释放模型内存")
+            }
+            try {
+                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { current.close() }
+            } finally {
+                _uiState.update { it.copy(busy = false, status = "模型已休眠，下次合成时自动加载") }
+            }
+        }
     }
 
     private fun estimateSynthesisMillis(text: String): GenerationTimeEstimate? {
@@ -956,7 +976,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         recorder.cancel()
         stopAudio()
-        stopBusyTicker()
+        operationTickerJob?.cancel()
+        idleRelease?.cancel()
         engine?.close()
         engine = null
         super.onCleared()

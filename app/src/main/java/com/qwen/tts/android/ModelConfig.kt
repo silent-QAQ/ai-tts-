@@ -138,6 +138,8 @@ internal fun ModelScreen() {
             Text("本机 OpenAI 兼容服务", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Switch(running, app::setService)
         }
+        Text("模型按需加载，空闲 1 分钟后自动释放。查询模型和心跳不会唤醒模型。",
+            style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(apiUrl(port), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
             IconButton(onClick = {

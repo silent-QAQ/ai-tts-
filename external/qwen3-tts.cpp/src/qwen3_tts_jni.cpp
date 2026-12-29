@@ -1,4 +1,7 @@
 #include <jni.h>
+#ifdef __ANDROID__
+#include <malloc.h>
+#endif
 #include "qwen3_tts_c.h"
 #include <string>
 #include <vector>
@@ -201,6 +204,10 @@ JNIEXPORT void JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeFree(JNI
     if (ctx_ptr == 0) return;
     clear_progress_callback(env, ctx_ptr);
     qwen3_tts_free(reinterpret_cast<qwen3_tts_context_t*>(ctx_ptr));
+#if defined(__ANDROID__) && defined(M_PURGE)
+    // Return unused allocator pages after the model and scratch buffers are destroyed.
+    mallopt(M_PURGE, 0);
+#endif
 }
 
 JNIEXPORT jboolean JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeSetBackendPreference(
