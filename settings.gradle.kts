@@ -1,13 +1,14 @@
 pluginManagement {
     repositories {
-        maven("https://maven.aliyun.com/repository/google") {
+        val useMirrors = System.getenv("GITHUB_ACTIONS") != "true"
+        if (useMirrors) maven("https://maven.aliyun.com/repository/google") {
             content {
                 includeGroupByRegex("com\\.android.*")
                 includeGroupByRegex("com\\.google.*")
                 includeGroupByRegex("androidx.*")
             }
         }
-        maven("https://maven.aliyun.com/repository/public")
+        if (useMirrors) maven("https://maven.aliyun.com/repository/public")
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
@@ -15,7 +16,11 @@ pluginManagement {
                 includeGroupByRegex("androidx.*")
             }
         }
-        mavenCentral()
+        val central = mavenCentral()
+        if (!useMirrors) exclusiveContent {
+            forRepositories(central)
+            filter { includeGroupByRegex("com\\.google\\.devtools\\.ksp(\\..*)?") }
+        }
         gradlePluginPortal()
     }
 }
@@ -23,14 +28,15 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven("https://maven.aliyun.com/repository/google") {
+        val useMirrors = System.getenv("GITHUB_ACTIONS") != "true"
+        if (useMirrors) maven("https://maven.aliyun.com/repository/google") {
             content {
                 includeGroupByRegex("com\\.android.*")
                 includeGroupByRegex("com\\.google.*")
                 includeGroupByRegex("androidx.*")
             }
         }
-        maven("https://maven.aliyun.com/repository/public")
+        if (useMirrors) maven("https://maven.aliyun.com/repository/public")
         google()
         mavenCentral()
     }
