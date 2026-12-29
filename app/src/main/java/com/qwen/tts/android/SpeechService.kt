@@ -12,7 +12,11 @@ import java.io.ByteArrayOutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal class EngineBusy : Exception()
 
@@ -68,6 +72,7 @@ class SpeechService : Service() {
 }
 
 private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoHTTPD("127.0.0.1", port) {
+    private val waiting = AtomicBoolean()
     private fun json(data: JSONObject, status: Status = Status.OK) =
         newFixedLengthResponse(status, "application/json; charset=utf-8", data.toString())
 
@@ -121,7 +126,8 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
         }
         if (request.optString("stream_format", "audio") != "audio") return failure("仅支持音频字节流")
         if (request.optDouble("speed", 1.0) != 1.0) return failure("目前仅支持标准语速")
-        val stream = request.optBoolean("stream", settings.streaming)
+        // File players need a finalized RIFF length unless streaming was requested explicitly.
+        val stream = request.optBoolean("stream", format != "wav" && settings.streaming)
         val emotion = if (request.has("emotion")) request.optString("emotion", "") else "auto"
         val preset = entry.select(text, emotion)
             ?: return failure("该音色不支持此情绪，请使用 auto 或查询模型详情中的 emotions")
@@ -136,6 +142,16 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
         val buffer = if (stream) null else ByteArrayOutputStream()
         thread(name = "feiyu-speech") {
             try {
+                if (app.studio.uiState.value.busy) {
+                    if (!waiting.compareAndSet(false, true)) throw EngineBusy()
+                    try {
+                        runBlocking {
+                            withTimeoutOrNull(15_000) { app.studio.uiState.first { !it.busy } }
+                        } ?: throw EngineBusy()
+                    } finally {
+                        waiting.set(false)
+                    }
+                }
                 val out = if (pipe != null) PipedOutputStream(pipe) else checkNotNull(buffer)
                 out.use {
                     (if (format == "mp3") SpeechMp3() else null).use { mp3 ->
@@ -159,7 +175,9 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
                     }
                 }
             } catch (_: EngineBusy) {
-                ready.complete(failure("模型忙，请稍后再试", Status.TOO_MANY_REQUESTS))
+                ready.complete(failure("模型忙，请稍后再试", Status.TOO_MANY_REQUESTS).apply {
+                    addHeader("Retry-After", "5")
+                })
             } catch (e: Throwable) {
                 android.util.Log.e("FeiyuApi", "Synthesis failed", e)
                 ready.complete(failure("本地语音合成失败", Status.INTERNAL_ERROR))

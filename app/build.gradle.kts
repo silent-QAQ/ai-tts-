@@ -47,8 +47,8 @@ android {
         applicationId = "com.qwen.tts.android"
         minSdk = 31
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.8.0"
+        versionCode = 10
+        versionName = "0.8.1"
         buildConfigField("boolean", "VULKAN_ENABLED", qwenVulkan.get().toString())
 
         ndk {

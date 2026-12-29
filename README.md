@@ -43,7 +43,9 @@ curl "$base/audio/speech" -H 'Content-Type: application/json' \
   -o hello.wav
 ```
 
-`model` 决定音色，兼容客户端传入的 `voice` 会被忽略。`input` 上限 4096 个字符。支持 MP3、WAV、PCM（24 kHz 单声道 16 位小端）。`stream` 默认跟随应用设置，保存完整 WAV 文件建议使用 `false`。服务正忙返回 429，未知模型返回 404。
+`model` 决定音色，兼容客户端传入的 `voice` 会被忽略。`input` 上限 4096 个字符。支持 MP3、WAV、PCM（24 kHz 单声道 16 位小端）。从 0.8.1 起，未指定 `stream` 的 WAV 请求默认返回带准确长度的完整文件；MP3、PCM 默认跟随应用设置。显式传入 `stream: true` 仍可获取分块 WAV，此时文件头长度未知。
+
+大肥鱼之家自动朗读默认请求 WAV，先保存再播放，无需更改格式。引擎忙时允许一个请求等待最多 15 秒，等候超时、录音中或并发争用时可能返回 429 和 `Retry-After: 5`，表示设备忙。未知模型返回 404。长回复的总合成时间仍受客户端超时设置限制。
 
 ## 角色与情绪
 
