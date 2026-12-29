@@ -1,0 +1,3 @@
+[submodule "external/qwen3-tts.cpp/ggml"]
+	path = external/qwen3-tts.cpp/ggml
+	url = https://github.com/ggml-org/ggml.git
