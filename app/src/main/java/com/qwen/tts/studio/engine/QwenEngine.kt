@@ -1,6 +1,15 @@
 package com.qwen.tts.studio.engine
 
-class QwenEngine(nativeLibraryDir: String) : AutoCloseable {
+internal object CpuKernelProbe {
+    fun prepare(nativeLibraryDir: String): String {
+        System.loadLibrary("qwen3_tts_jni")
+        return checkNotNull(nativePrepare(nativeLibraryDir)) { "无法为此设备初始化 CPU 推理内核" }
+    }
+
+    private external fun nativePrepare(nativeLibraryDir: String): String?
+}
+
+class QwenEngine internal constructor() : AutoCloseable {
     private var nativePtr: Long = 0
 
     companion object {
@@ -65,9 +74,8 @@ class QwenEngine(nativeLibraryDir: String) : AutoCloseable {
     ): NativeResult
 
     init {
-        System.loadLibrary("qwen3_tts_jni")
-        nativePtr = nativeInit(nativeLibraryDir)
-        check(nativePtr != 0L) { "无法为此设备初始化 CPU 推理内核" }
+        nativePtr = nativeInit()
+        check(nativePtr != 0L) { "无法初始化语音推理引擎" }
     }
 
     fun loadModels(modelDir: String, modelName: String? = null): Boolean =
@@ -117,7 +125,7 @@ class QwenEngine(nativeLibraryDir: String) : AutoCloseable {
         }
     }
 
-    private external fun nativeInit(nativeLibraryDir: String): Long
+    private external fun nativeInit(): Long
     private external fun nativeFree(ptr: Long)
     private external fun nativeSetBackendPreference(preference: Int): Boolean
     private external fun nativeGetCompiledBackendMask(): Int

@@ -251,14 +251,20 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void* reserved) {
     }
 }
 
-JNIEXPORT jlong JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeInit(JNIEnv* env, jobject thiz, jstring native_dir) {
+JNIEXPORT jstring JNICALL Java_com_qwen_tts_studio_engine_CpuKernelProbe_nativePrepare(JNIEnv* env, jobject thiz, jstring native_dir) {
 #if defined(__ANDROID__) && defined(GGML_BACKEND_DL)
     const char * path = env->GetStringUTFChars(native_dir, nullptr);
-    if (path == nullptr) return 0;
+    if (path == nullptr) return nullptr;
     const std::string dir(path);
     env->ReleaseStringUTFChars(native_dir, path);
-    if (!load_android_cpu(dir)) return 0;
+    if (!load_android_cpu(dir)) return nullptr;
+    return env->NewStringUTF(selected_cpu_kernel.c_str());
+#else
+    return env->NewStringUTF("CPU 专用构建");
 #endif
+}
+
+JNIEXPORT jlong JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeInit(JNIEnv* env, jobject thiz) {
     return reinterpret_cast<jlong>(qwen3_tts_init());
 }
 

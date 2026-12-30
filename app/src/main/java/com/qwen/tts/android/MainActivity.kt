@@ -767,7 +767,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun ensureEngineLoaded(): QwenEngine {
-        val native = engine ?: QwenEngine(app.applicationInfo.nativeLibraryDir).also { engine = it }
+        val native = engine ?: run {
+            app.cpuCheck.get().getOrThrow()
+            QwenEngine().also { engine = it }
+        }
         val backend = selectedBackendOption()
         if (!native.setBackendPreference(backend.preference)) {
             error("无法切换到推理后端 ${backend.label}")

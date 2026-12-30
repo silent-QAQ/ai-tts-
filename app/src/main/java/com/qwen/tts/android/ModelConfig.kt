@@ -41,6 +41,26 @@ internal data class ModelConfig(
 }
 
 class FeiyuApplication : Application() {
+    internal val cpuCheck = java.util.concurrent.CompletableFuture<Result<String>>()
+    internal val cpuStatus = MutableStateFlow("正在检测 CPU 内核…")
+
+    override fun onCreate() {
+        super.onCreate()
+        kotlin.concurrent.thread(name = "feiyu-cpu-check") {
+            val result = runCatching {
+                com.qwen.tts.studio.engine.CpuKernelProbe.prepare(applicationInfo.nativeLibraryDir)
+            }
+            cpuStatus.value = result.fold(
+                onSuccess = { "CPU 内核：$it" },
+                onFailure = {
+                    android.util.Log.e("FeiyuTts", "CPU kernel check failed", it)
+                    "CPU 内核检测失败"
+                }
+            )
+            cpuCheck.complete(result)
+        }
+    }
+
     // The activity and loopback service must never load separate copies of the engine.
     internal val studio by lazy { MainViewModel(this) }
     private val prefs by lazy { getSharedPreferences("model-config", Context.MODE_PRIVATE) }
@@ -108,6 +128,7 @@ internal fun ModelScreen() {
     val app = LocalContext.current.applicationContext as FeiyuApplication
     val saved by app.config.collectAsState()
     val running by app.running.collectAsState()
+    val cpuStatus by app.cpuStatus.collectAsState()
     val error by app.serviceError.collectAsState()
     val port by app.port.collectAsState()
     var portText by rememberSaveable(port) { mutableStateOf(port.toString()) }
@@ -140,6 +161,7 @@ internal fun ModelScreen() {
         }
         Text("模型按需加载，空闲 1 分钟后自动释放。查询模型和心跳不会唤醒模型。",
             style = MaterialTheme.typography.bodySmall)
+        Text(cpuStatus, style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(apiUrl(port), Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
             IconButton(onClick = {
