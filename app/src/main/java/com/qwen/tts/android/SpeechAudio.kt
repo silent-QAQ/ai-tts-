@@ -13,11 +13,11 @@ internal fun pcm(samples: FloatArray): ByteArray {
     return bytes.array()
 }
 
-internal fun wavHeader(size: Int): ByteArray =
+internal fun wavHeader(size: Int, sampleRate: Int = 24_000): ByteArray =
     ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
         .put("RIFF".toByteArray()).putInt(if (size < 0) -1 else size + 36)
         .put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
-        .putInt(24000).putInt(48000).putShort(2).putShort(16)
+        .putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
         .put("data".toByteArray()).putInt(size).array()
 
 // Wire the encoder directly: Jump3r's desktop facade depends on javax.sound.

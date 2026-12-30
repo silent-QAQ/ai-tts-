@@ -544,42 +544,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopVoiceRecordingAndCreate(name: String) {
-        val trimmedName = name.trim().ifBlank { "自定义音色 ${voices.value.size + 1}" }
         val result = recorder.stop() ?: return
+        createVoice(name) { reference ->
+            try {
+                result.file.copyTo(reference)
+                result.durationMillis
+            } finally {
+                result.file.delete()
+            }
+        }
+    }
+
+    fun importVoice(name: String, uri: Uri) {
+        if (_uiState.value.busy || recorderState.value.isRecording) return
+        createVoice(name) { reference ->
+            try {
+                importVoiceSample(app, uri, reference)
+            } catch (e: java.io.IOException) {
+                throw IllegalArgumentException("无法读取音频文件，请选择设备上可播放的音频", e)
+            }
+        }
+    }
+
+    private fun createVoice(name: String, prepare: (File) -> Long) {
+        val trimmedName = name.trim().ifBlank { "自定义音色 ${voices.value.size + 1}" }
         viewModelScope.launch {
             startBusy(status = "正在创建音色")
             val created = runCatching {
                 withContext(Dispatchers.IO) {
-                    val native = ensureEngineLoaded()
-                    val caps = native.getModelCapabilities()
-                    if (caps?.supportsCloning == false) {
-                        error("当前模型不支持音色克隆。")
-                    }
-
-                    val voiceId = "voice-${System.currentTimeMillis()}"
-                    val targetDir = File(voiceDir, voiceId).apply { mkdirs() }
+                    val voiceId = "voice-${java.util.UUID.randomUUID()}"
+                    val targetDir = File(voiceDir, voiceId)
                     val reference = File(targetDir, "reference.wav")
-                    result.file.copyTo(reference, overwrite = true)
-                    runCatching { result.file.delete() }
-
-                    val embedding = File(targetDir, "speaker.json")
-                    if (!native.extractSpeakerEmbedding(reference.absolutePath, embedding.absolutePath)) {
-                        error(native.getLastError() ?: "音色特征提取失败")
+                    var saved = false
+                    try {
+                        targetDir.mkdirs()
+                        val duration = prepare(reference)
+                        val native = ensureEngineLoaded()
+                        check(native.getModelCapabilities()?.supportsCloning != false) { "当前模型不支持音色克隆。" }
+                        val embedding = File(targetDir, "speaker.json")
+                        check(native.extractSpeakerEmbedding(reference.absolutePath, embedding.absolutePath)) {
+                            native.getLastError() ?: "音色特征提取失败"
+                        }
+                        VoiceProfileEntity(
+                            voiceId = voiceId,
+                            name = makeUniqueVoiceName(trimmedName),
+                            referenceWavPath = reference.absolutePath,
+                            speakerEmbeddingPath = embedding.absolutePath,
+                            durationMillis = duration,
+                        ).also {
+                            dao.insertVoice(it)
+                            saved = true
+                        }
+                    } finally {
+                        if (!saved) targetDir.deleteRecursively()
                     }
-
-                    VoiceProfileEntity(
-                        voiceId = voiceId,
-                        name = makeUniqueVoiceName(trimmedName),
-                        referenceWavPath = reference.absolutePath,
-                        speakerEmbeddingPath = embedding.absolutePath,
-                        durationMillis = result.durationMillis,
-                    )
                 }
             }
 
             created.fold(
                 onSuccess = { voice ->
-                    dao.insertVoice(voice)
                     stopBusyTicker()
                     _uiState.update {
                         it.copy(
@@ -1193,6 +1216,9 @@ private fun VoicesScreen(viewModel: MainViewModel) {
         hasPermission = granted
         if (granted) viewModel.startVoiceRecording()
     }
+    val samplePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importVoice(voiceName, uri)
+    }
 
     Column(
         modifier = Modifier
@@ -1241,12 +1267,21 @@ private fun VoicesScreen(viewModel: MainViewModel) {
                         Text(if (recorderState.isRecording) "停止并创建" else "开始录音")
                     }
                     OutlinedButton(
-                        onClick = viewModel::cancelVoiceRecording,
-                        enabled = recorderState.isRecording,
+                        onClick = {
+                            if (recorderState.isRecording) viewModel.cancelVoiceRecording()
+                            else samplePicker.launch(arrayOf("audio/*", "application/ogg"))
+                        },
+                        enabled = !state.busy || recorderState.isRecording,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("取消")
+                        Text(if (recorderState.isRecording) "取消" else "导入音频")
                     }
+                }
+                Text("支持 WAV、MP3、M4A 等设备可解码的音频。使用文件开头最多 30 秒，建议选清晰的单人说话样本。",
+                    style = MaterialTheme.typography.bodySmall)
+                if (state.busy && state.status == "正在创建音色") LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (state.status == "创建音色失败") state.error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
                 }
                 if (state.supportsCloning == false) {
                     Text(
