@@ -16,6 +16,8 @@ val qwenOpencl = providers.gradleProperty("qwen.opencl")
 val qwenOpenclSdkDir = providers.gradleProperty("qwen.opencl.sdkDir")
     .orElse(layout.projectDirectory.dir("../build/opencl-sdk").asFile.absolutePath)
 val qwenArmArch = providers.gradleProperty("qwen.armArch").orElse("")
+val qwenUniversal = qwenArmArch.get().isEmpty() && !qwenVulkan.get() && !qwenOpencl.get()
+val qwenAbis = if (qwenUniversal) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a")
 val generatedOpenmpJniLibs = layout.buildDirectory.dir("generated/openmpJniLibs")
 
 val copyOpenmpLibs by tasks.registering {
@@ -23,16 +25,20 @@ val copyOpenmpLibs by tasks.registering {
         .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
         .orElse("${System.getProperty("user.home")}\\AppData\\Local\\Android\\Sdk")
     inputs.property("qwenOpenmp", qwenOpenmp)
+    inputs.property("qwenAbis", qwenAbis)
     outputs.dir(generatedOpenmpJniLibs)
     doLast {
         delete(generatedOpenmpJniLibs)
         if (qwenOpenmp.get()) {
-            val libomp = fileTree("${sdkDir.get()}/ndk/28.2.13676358") {
-                include("**/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux/aarch64/libomp.so")
-            }.singleFile
-            copy {
-                from(libomp)
-                into(generatedOpenmpJniLibs.get().dir("arm64-v8a"))
+            for (abi in qwenAbis) {
+                val arch = if (abi == "arm64-v8a") "aarch64" else abi
+                val libomp = fileTree("${sdkDir.get()}/ndk/28.2.13676358") {
+                    include("**/toolchains/llvm/prebuilt/*/lib/clang/*/lib/linux/$arch/libomp.so")
+                }.singleFile
+                copy {
+                    from(libomp)
+                    into(generatedOpenmpJniLibs.get().dir(abi))
+                }
             }
         }
     }
@@ -47,12 +53,12 @@ android {
         applicationId = "com.qwen.tts.android"
         minSdk = 31
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.8.4"
+        versionCode = 14
+        versionName = "0.8.5"
         buildConfigField("boolean", "VULKAN_ENABLED", qwenVulkan.get().toString())
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += qwenAbis
         }
     }
 
@@ -75,6 +81,10 @@ android {
         noCompress += "gguf"
     }
 
+    packaging {
+        jniLibs.useLegacyPackaging = qwenUniversal
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -89,10 +99,11 @@ android {
     defaultConfig {
         externalNativeBuild {
             cmake {
-                targets += listOf("qwen3_tts_jni")
+                if (!qwenUniversal) targets += listOf("qwen3_tts_jni")
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
                     "-DGGML_CPU_ARM_ARCH=${qwenArmArch.get()}",
+                    "-DQWEN3_ANDROID_CPU_DISPATCH=${if (qwenUniversal) "ON" else "OFF"}",
                     "-DQWEN3_ANDROID_OPENMP=${if (qwenOpenmp.get()) "ON" else "OFF"}",
                     "-DQWEN3_ANDROID_VULKAN=${if (qwenVulkan.get()) "ON" else "OFF"}",
                     "-DQWEN3_ANDROID_OPENCL=${if (qwenOpencl.get()) "ON" else "OFF"}",

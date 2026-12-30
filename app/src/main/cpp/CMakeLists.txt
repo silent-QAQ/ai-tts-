@@ -14,7 +14,13 @@ set(GGML_DIR "${QWEN3_TTS_ROOT}/ggml")
 
 set(GGML_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+option(QWEN3_ANDROID_CPU_DISPATCH "Select an Android CPU kernel at runtime" ON)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_BACKEND_DL ${QWEN3_ANDROID_CPU_DISPATCH} CACHE BOOL "" FORCE)
+set(GGML_CPU_ALL_VARIANTS ${QWEN3_ANDROID_CPU_DISPATCH} CACHE BOOL "" FORCE)
+if (QWEN3_ANDROID_CPU_DISPATCH)
+    set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+endif()
 if (NOT DEFINED QWEN3_ANDROID_OPENMP)
     set(QWEN3_ANDROID_OPENMP OFF)
 endif()
@@ -60,10 +66,21 @@ if (QWEN3_ANDROID_VULKAN AND CMAKE_HOST_WIN32 AND CMAKE_RUNTIME_OUTPUT_DIRECTORY
 endif()
 add_subdirectory("${GGML_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/ggml")
 
+if (QWEN3_ANDROID_CPU_DISPATCH AND ANDROID_ABI STREQUAL "arm64-v8a")
+    # Match the feature checks in the Android loader exactly, without implying
+    # other extensions that a newer base architecture would normally enable.
+    target_compile_options(ggml-cpu-android_armv8.2_1 PRIVATE -march=armv8-a+dotprod)
+    target_compile_options(ggml-cpu-android_armv8.2_2 PRIVATE -march=armv8-a+fp16+dotprod)
+    target_compile_options(ggml-cpu-android_armv8.6_1 PRIVATE -march=armv8-a+fp16+dotprod+i8mm)
+endif()
+
 find_package(Threads REQUIRED)
 
 function(qwen3_link_ggml target_name)
-    target_link_libraries(${target_name} PUBLIC ggml ggml-base ggml-cpu)
+    target_link_libraries(${target_name} PUBLIC ggml ggml-base)
+    if (NOT QWEN3_ANDROID_CPU_DISPATCH)
+        target_link_libraries(${target_name} PUBLIC ggml-cpu)
+    endif()
     if (QWEN3_ANDROID_VULKAN)
         target_link_libraries(${target_name} PUBLIC ggml-vulkan)
         target_compile_definitions(${target_name} PUBLIC QWEN3_TTS_VULKAN_ENABLED)

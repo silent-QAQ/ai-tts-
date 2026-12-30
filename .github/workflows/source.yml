@@ -21,4 +21,5 @@ jobs:
           packages: platform-tools
       - run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
       - run: pwsh -File tools/fetch-models.ps1 -Mirror https://huggingface.co
-      - run: bash ./gradlew --no-daemon :app:assembleRelease
+      - run: bash ./gradlew --no-daemon :app:assembleRelease -Pqwen.openmp=true
+      - run: pwsh -File tools/check-universal-apk.ps1 app/build/outputs/apk/release/app-release-unsigned.apk

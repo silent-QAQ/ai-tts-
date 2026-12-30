@@ -10,6 +10,61 @@
 #include <mutex>
 #include <unordered_map>
 
+#if defined(__ANDROID__) && defined(GGML_BACKEND_DL)
+#include "ggml-backend.h"
+#include <android/log.h>
+#if defined(__aarch64__)
+#include <sys/auxv.h>
+#elif defined(__x86_64__)
+#include <cpuid.h>
+#endif
+
+namespace {
+std::mutex cpu_backend_mutex;
+std::string selected_cpu_kernel;
+
+bool load_android_cpu(const std::string & dir) {
+    std::lock_guard<std::mutex> lock(cpu_backend_mutex);
+    if (!selected_cpu_kernel.empty()) return true;
+    auto load = [&](const char * variant, const char * label) {
+        const auto path = dir + "/libggml-cpu-" + variant + ".so";
+        if (!ggml_backend_load(path.c_str())) return false;
+        selected_cpu_kernel = label;
+        __android_log_print(ANDROID_LOG_INFO, "FeiyuTts", "Selected CPU kernel: %s", label);
+        return true;
+    };
+#if defined(__aarch64__)
+    const auto caps = getauxval(AT_HWCAP);
+    const auto caps2 = getauxval(AT_HWCAP2);
+    const bool dot = (caps & HWCAP_ASIMDDP) != 0;
+    const bool fp16 = (caps & HWCAP_FPHP) && (caps & HWCAP_ASIMDHP);
+    const bool i8mm = (caps2 & HWCAP2_I8MM) != 0;
+    return (dot && fp16 && i8mm && load("android_armv8.6_1", "ARM64 FP16 + DotProd + I8MM"))
+        || (dot && fp16 && load("android_armv8.2_2", "ARM64 FP16 + DotProd"))
+        || (dot && load("android_armv8.2_1", "ARM64 DotProd"))
+        || load("android_armv8.0_1", "ARM64 基础 NEON");
+#elif defined(__x86_64__)
+    unsigned int eax, ebx, ecx, edx;
+    const bool has_leaf1 = __get_cpuid(1, &eax, &ebx, &ecx, &edx);
+    const bool sse42 = has_leaf1 && (ecx & bit_SSE4_2);
+    bool os_avx = false;
+    if (has_leaf1 && (ecx & bit_AVX) && (ecx & bit_OSXSAVE)) {
+        unsigned int xcr0_high;
+        __asm__ volatile("xgetbv" : "=a"(eax), "=d"(xcr0_high) : "c"(0));
+        os_avx = (eax & 6u) == 6u;
+    }
+    // The ggml module also checks CPUID for AVX2, FMA, F16C, BMI2 and SSE4.2.
+    return (os_avx && load("haswell", "x86_64 AVX2"))
+        || (os_avx && load("sandybridge", "x86_64 AVX"))
+        || (sse42 && load("sse42", "x86_64 SSE4.2"))
+        || load("x64", "x86_64 基础内核");
+#else
+    return false;
+#endif
+}
+}
+#endif
+
 #define LOGE(...) fprintf(stderr, "[QwenEngine_JNI] " __VA_ARGS__); fprintf(stderr, "\n")
 
 static jclass g_result_class = nullptr;
@@ -196,7 +251,14 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* vm, void* reserved) {
     }
 }
 
-JNIEXPORT jlong JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeInit(JNIEnv* env, jobject thiz) {
+JNIEXPORT jlong JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeInit(JNIEnv* env, jobject thiz, jstring native_dir) {
+#if defined(__ANDROID__) && defined(GGML_BACKEND_DL)
+    const char * path = env->GetStringUTFChars(native_dir, nullptr);
+    if (path == nullptr) return 0;
+    const std::string dir(path);
+    env->ReleaseStringUTFChars(native_dir, path);
+    if (!load_android_cpu(dir)) return 0;
+#endif
     return reinterpret_cast<jlong>(qwen3_tts_init());
 }
 
@@ -313,9 +375,14 @@ JNIEXPORT jstring JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeGetAc
 ) {
     char* name = qwen3_tts_get_active_backend_name();
     if (!name) return nullptr;
-    jstring result = env->NewStringUTF(name);
+    std::string display(name);
     qwen3_tts_free_string(name);
-    return result;
+#if defined(__ANDROID__) && defined(GGML_BACKEND_DL)
+    if (!display.empty() && !selected_cpu_kernel.empty()) {
+        display += " / " + selected_cpu_kernel;
+    }
+#endif
+    return env->NewStringUTF(display.c_str());
 }
 
 JNIEXPORT jboolean JNICALL Java_com_qwen_tts_studio_engine_QwenEngine_nativeLoadModels(

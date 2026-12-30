@@ -73,9 +73,20 @@ curl "$base/audio/speech" -H 'Content-Type: application/json' \
 
 [全部 78 个默认模型名](docs/voice-models.csv)可在「模型 → 角色」修改。自动模型根据整段文本的关键词、语气符号、否定与转折选择同角色的预设；没有明显线索时使用角色默认值。固定模型如 `gemini-tts-bright-happy` 始终使用指定预设。响应头 `X-Feiyu-Emotion` 返回实际情绪 ID。可用 `emotion` 指定该角色已有的情绪 ID 或中文标签，与固定预设冲突时返回 400。
 
+## 通用版与处理器适配
+
+0.8.5 起默认构建通用 APK，支持 Android 12 及以上的 `arm64-v8a` 和 `x86_64` 设备。Android 先选择与设备匹配的原生库，TTS 在首次加载模型时，再根据 CPU 和系统提供的能力选择内核。两种架构共用同一套模型权重。
+
+| 架构 | 内核选择优先级 |
+| --- | --- |
+| ARM64（骁龙、天玑、Exynos、Tensor、麒麟等） | FP16 + DotProd + I8MM → FP16 + DotProd → DotProd → 基础 NEON |
+| x86_64（部分安卓设备、模拟器） | AVX2 → AVX → SSE4.2 → 基础内核 |
+
+通用版使用 CPU，不依赖 GPU 驱动。不支持 32 位 Android 或 RISC-V。手机在「设置」中可查看当前推理后端，实际速度取决于内核、空闲内存和设备温度。
+
 ## 从源码构建
 
-需要 JDK 21、Android SDK 36、NDK 28.2.13676358、CMake 3.22.1、PowerShell 7。应用支持 Android 12 及以上 arm64 设备。Windows 建议使用不含中文的短路径。源码包含参考音频，两个 GGUF 权重在构建前下载并校验 SHA-256。首次启动时还需约 844 MiB 存储用于解包权重。
+需要 JDK 21、Android SDK 36、NDK 28.2.13676358、CMake 3.22.1、PowerShell 7。Windows 建议使用不含中文的短路径。源码包含参考音频，两个 GGUF 权重在构建前下载并校验 SHA-256。首次加载还需约 844 MiB 存储用于解包权重。
 
 ```powershell
 git clone --recurse-submodules https://github.com/silent-QAQ/ai-tts-.git
@@ -85,7 +96,7 @@ pwsh -File tools/fetch-models.ps1
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-针对支持对应指令的骁龙 8 Gen 3，可追加 `-Pqwen.armArch=armv8.2-a+fp16+dotprod+i8mm`。启用实验 GPU 需另加 `-Pqwen.vulkan=true`，准备宿主编译器、`glslc` 和包含 Vulkan、SPIR-V 头文件及 SPIRV-Headers CMake 配置的 `VULKAN_SDK`。通用 CPU 构建不依赖这些 Vulkan 工具。
+追加 `-Pqwen.armArch=armv8.2-a+fp16+dotprod+i8mm` 会改为仅支持该指令组合的 ARM64 专用包。`-Pqwen.vulkan=true` 切换为带实验 GPU 的 ARM64 构建，需要宿主编译器、`glslc` 和包含 Vulkan、SPIR-V 头文件及 SPIRV-Headers CMake 配置的 `VULKAN_SDK`。保留默认选项即可生成通用 CPU 版。
 
 ## 来源
 
