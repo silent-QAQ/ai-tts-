@@ -122,6 +122,8 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
         val entry = settings.lookup(request.optString("model")) ?: return failure("模型不存在", Status.NOT_FOUND)
         val text = (request.opt("input") as? String)?.trim().orEmpty()
         if (text.length !in 1..4096) return failure("input 须为 1 至 4096 个字符")
+        val spoken = spokenText(text)
+        if (spoken.isEmpty()) return failure("跳过表情后，没有可朗读的文字")
         val format = request.optString("response_format", "mp3")
         val mime = when (format) {
             "pcm" -> "audio/pcm"
@@ -136,12 +138,12 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
         val emotion = if (request.has("emotion")) request.optString("emotion", "") else "auto"
         val preset = entry.select(text, emotion)
             ?: return failure("该音色不支持此情绪，请使用 auto 或查询模型详情中的 emotions")
-        return speech(preset, text, format, mime, stream).apply {
+        return speech(preset, text, spoken, format, mime, stream).apply {
             if (status == Status.OK) addHeader("X-Feiyu-Emotion", preset.mood.id)
         }
     }
 
-    private fun speech(preset: VoiceSelection, text: String, format: String, mime: String, stream: Boolean): Response {
+    private fun speech(preset: VoiceSelection, text: String, spoken: String, format: String, mime: String, stream: Boolean): Response {
         val ready = CompletableFuture<Response>()
         val pipe = if (stream) PipedInputStream(256 * 1024) else null
         val buffer = if (stream) null else ByteArrayOutputStream()
@@ -158,21 +160,35 @@ private class SpeechServer(private val app: FeiyuApplication, port: Int) : NanoH
                     }
                 }
                 val out = if (pipe != null) PipedOutputStream(pipe) else checkNotNull(buffer)
-                out.use {
+                ApiSpeechHistory(app, text, preset).use { history ->
+                  out.use {
                     (if (format == "mp3") SpeechMp3() else null).use { mp3 ->
-                        app.studio.apiSpeech(preset, text, stream) { samples ->
+                        var deliveryFailed = false
+                        app.studio.apiSpeech(preset, spoken, stream) { samples ->
+                            if (deliveryFailed) return@apiSpeech false
                             runCatching {
-                                val bytes = mp3?.encode(samples) ?: pcm(samples)
-                                if (pipe != null && !ready.isDone) {
+                                val raw = pcm(samples)
+                                val bytes = mp3?.encode(samples) ?: raw
+                                if (pipe != null && !ready.isDone && bytes.isNotEmpty()) {
                                     if (format == "wav") out.write(wavHeader(-1))
                                     ready.complete(newChunkedResponse(Status.OK, mime, pipe))
                                 }
                                 out.write(bytes)
                                 out.flush()
-                            }.isSuccess
+                                history.append(raw)
+                            }.onFailure { deliveryFailed = true }.isSuccess
                         }
-                        if (mp3 != null) out.write(mp3.finish())
+                        check(!deliveryFailed) { "音频传输已中断" }
+                        if (mp3 != null) {
+                            val tail = mp3.finish()
+                            if (pipe != null && !ready.isDone && tail.isNotEmpty()) {
+                                ready.complete(newChunkedResponse(Status.OK, mime, pipe))
+                            }
+                            out.write(tail)
+                        }
                     }
+                  }
+                    history.finish()
                     if (buffer != null) {
                         val bytes = if (format == "wav") wavHeader(buffer.size()) + buffer.toByteArray()
                             else buffer.toByteArray()

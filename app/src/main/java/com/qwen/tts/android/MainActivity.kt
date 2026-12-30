@@ -344,15 +344,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun synthesize() {
-        val text = _uiState.value.text.trim()
-        if (text.isEmpty() || _uiState.value.busy) return
+        val originalText = _uiState.value.text.trim()
+        if (originalText.isEmpty() || _uiState.value.busy) return
+        val text = spokenText(originalText)
+        if (text.isEmpty()) {
+            _uiState.update { it.copy(error = "跳过表情后，没有可朗读的文字") }
+            return
+        }
         viewModelScope.launch {
             stopAudio()
             val options = app.config.value
             val pending = if (options.streaming) startStreamPlayback(options.delaySeconds) else null
             val selectedVoiceId = _uiState.value.selectedVoiceId
             val preset = builtInVoices.firstOrNull { it.id == selectedVoiceId }
-                ?.resolve(text, _uiState.value.selectedEmotion)
+                ?.resolve(originalText, _uiState.value.selectedEmotion)
             val selectedVoice = voices.value.firstOrNull { it.voiceId == selectedVoiceId }
             val voiceName = preset?.name ?: selectedVoice?.name ?: "默认音色"
             val estimate = estimateSynthesisMillis(text)
@@ -408,7 +413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     generatedAudio = nativeResult.audio
                     val sampleRate = nativeResult.sampleRate.takeIf { it > 0 } ?: 24_000
-                    persistGeneratedAudio(text, nativeResult.audio, sampleRate, voiceName, selectedVoiceId, nativeResult.timeMs)
+                    persistGeneratedAudio(originalText, nativeResult.audio, sampleRate, voiceName, selectedVoiceId, nativeResult.timeMs)
                     _uiState.update {
                         it.copy(
                             busy = false,
